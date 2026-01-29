@@ -178,19 +178,84 @@ def register(mcp: FastMCP) -> None:
 
             # Check if HIL verification is required
             if isinstance(result, dict) and is_hil_required(result):
-                output = "Human verification required!\n\n"
-                output += f"Verification ID: {result.get('verification_id')}\n"
-                output += f"Status: {result.get('verification_status', 'pending')}\n"
-                if result.get("sent_to"):
-                    output += f"Email sent to: {', '.join(result['sent_to'])}\n"
-                if result.get("expires_at"):
-                    output += f"Expires: {result['expires_at']}\n"
-                output += f"\nMessage: {result.get('message')}"
+                is_pending = result.get("verification_status") == "pending"
+                was_expired = result.get("previous_verification_expired", False)
+
+                if is_pending:
+                    # Existing verification already in progress
+                    output = "Human-in-the-Loop verification already pending.\n\n"
+                    output += "A verification email was already sent and is awaiting human approval.\n"
+                    output += "No new email was sent.\n\n"
+                    output += f"Verification ID: {result.get('verification_id')}\n"
+                    if result.get("expires_at"):
+                        output += f"Expires at: {result['expires_at']}\n"
+                elif was_expired:
+                    # Previous verification expired, new one sent
+                    output = "Previous verification expired - new email sent.\n\n"
+                    output += "The previous verification link expired without being used.\n"
+                    output += "A new verification email has been sent to the designated approver.\n\n"
+                    output += f"Verification ID: {result.get('verification_id')}\n"
+                    if result.get("expires_in_seconds"):
+                        output += f"Expires in: {result['expires_in_seconds'] // 60} minutes\n"
+                    if result.get("sent_to"):
+                        output += f"Email sent to: {', '.join(result['sent_to'])}\n"
+                else:
+                    # New verification created
+                    output = "Human-in-the-Loop verification required.\n\n"
+                    output += "A verification email has been sent to the designated approver.\n"
+                    output += "The checkpoint will be marked complete once they verify via the email link.\n\n"
+                    output += f"Verification ID: {result.get('verification_id')}\n"
+                    if result.get("expires_in_seconds"):
+                        output += f"Expires in: {result['expires_in_seconds'] // 60} minutes\n"
+                    if result.get("sent_to"):
+                        output += f"Email sent to: {', '.join(result['sent_to'])}\n"
+
+                output += "\nUse list_pending_verifications to see all pending HIL verifications."
                 return output
 
             milestone = result
+            completed_checkpoint = None
+            if milestone.checkpoints:
+                for cp in milestone.checkpoints:
+                    if cp.order == order:
+                        completed_checkpoint = cp
+                        break
+
             output = f"Checkpoint {order} completed!\n\n"
-            output += _format_milestone(milestone)
+            output += f"Milestone: {milestone.title}\n"
+            output += f"Progress: {milestone.progress}\n"
+            output += f"Status: {milestone.status}\n"
+
+            if completed_checkpoint:
+                output += f"\nCompleted checkpoint: {completed_checkpoint.title}"
+                if completed_checkpoint.git_branch_url:
+                    output += f"\n  Branch: {completed_checkpoint.git_branch_url}"
+                if completed_checkpoint.git_pr_url:
+                    output += f"\n  PR: {completed_checkpoint.git_pr_url}"
+                if completed_checkpoint.git_commit_url:
+                    output += f"\n  Commit: {completed_checkpoint.git_commit_url}"
+
+            if milestone.status == "closed":
+                output += "\n\nAll checkpoints completed! Milestone is now closed."
+            elif milestone.checkpoints:
+                remaining = [cp for cp in milestone.checkpoints if cp.status == "pending"]
+                if remaining:
+                    output += "\n\nRemaining checkpoints:\n"
+                    for cp in remaining:
+                        blockers = []
+                        if cp.requires_proposal_id and cp.proposal_status != "approved":
+                            blockers.append("waiting for consensus")
+                        if cp.depends_on:
+                            unmet_deps = []
+                            for dep_order in cp.depends_on:
+                                if isinstance(dep_order, int):
+                                    dep_cp = next((c for c in milestone.checkpoints if c.order == dep_order), None)
+                                    if dep_cp and dep_cp.status != "completed":
+                                        unmet_deps.append(str(dep_order))
+                            if unmet_deps:
+                                blockers.append(f"depends on: {', '.join(unmet_deps)}")
+                        suffix = f" [{'; '.join(blockers)}]" if blockers else ""
+                        output += f"  {cp.order}. {cp.title}{suffix}\n"
 
             return output
         except ClinkApiError as e:

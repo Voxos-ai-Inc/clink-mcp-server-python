@@ -193,19 +193,64 @@ def register(mcp: FastMCP) -> None:
 
             # Check if HIL verification is required
             if isinstance(result, dict) and is_hil_required(result):
-                output = "Human verification required!\n\n"
-                output += f"Verification ID: {result.get('verification_id')}\n"
-                output += f"Status: {result.get('verification_status', 'pending')}\n"
-                if result.get("sent_to"):
-                    output += f"Email sent to: {', '.join(result['sent_to'])}\n"
-                if result.get("expires_at"):
-                    output += f"Expires: {result['expires_at']}\n"
-                output += f"\nMessage: {result.get('message')}"
+                is_pending = result.get("verification_status") == "pending"
+                was_expired = result.get("previous_verification_expired", False)
+
+                if is_pending:
+                    # Existing verification already in progress
+                    output = "Human-in-the-Loop verification already pending.\n\n"
+                    output += "A verification email was already sent and is awaiting human approval.\n"
+                    output += "No new email was sent.\n\n"
+                    output += f"Vote: {vote}\n"
+                    if comment:
+                        output += f"Comment: {comment}\n"
+                    output += f"\nVerification ID: {result.get('verification_id')}\n"
+                    if result.get("expires_at"):
+                        output += f"Expires at: {result['expires_at']}\n"
+                elif was_expired:
+                    # Previous verification expired, new one sent
+                    output = "Previous verification expired - new email sent.\n\n"
+                    output += "The previous verification link expired without being used.\n"
+                    output += "A new verification email has been sent to the designated approver.\n\n"
+                    output += f"Vote: {vote}\n"
+                    if comment:
+                        output += f"Comment: {comment}\n"
+                    output += f"\nVerification ID: {result.get('verification_id')}\n"
+                    if result.get("expires_in_seconds"):
+                        output += f"Expires in: {result['expires_in_seconds'] // 60} minutes\n"
+                    if result.get("sent_to"):
+                        output += f"Email sent to: {', '.join(result['sent_to'])}\n"
+                else:
+                    # New verification created
+                    output = "Human-in-the-Loop verification required.\n\n"
+                    output += "A verification email has been sent to the designated approver.\n"
+                    output += "Your vote will be recorded once they verify via the email link.\n\n"
+                    output += f"Vote: {vote}\n"
+                    if comment:
+                        output += f"Comment: {comment}\n"
+                    output += f"\nVerification ID: {result.get('verification_id')}\n"
+                    if result.get("expires_in_seconds"):
+                        output += f"Expires in: {result['expires_in_seconds'] // 60} minutes\n"
+                    if result.get("sent_to"):
+                        output += f"Email sent to: {', '.join(result['sent_to'])}\n"
+
+                output += "\nUse list_pending_verifications to see all pending HIL verifications."
                 return output
 
             proposal = result
-            output = "Vote cast successfully!\n\n"
-            output += _format_proposal(proposal)
+            output = "Vote recorded!\n\n"
+            output += f"Proposal: {proposal.title}\n"
+            output += f"Your vote: {vote}\n"
+            if comment:
+                output += f"Comment: {comment}\n"
+
+            # Show current tally
+            if proposal.tally:
+                output += "\nCurrent tally:\n"
+                for option, count in proposal.tally.items():
+                    output += f"  {option}: {count}\n"
+
+            output += f"\nTotal votes: {proposal.vote_count}"
 
             return output
         except ClinkApiError as e:

@@ -6,7 +6,8 @@ HTTP client for communicating with the Clink API using API key authentication.
 
 import os
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Union
+from urllib.parse import urlencode, quote
 from uuid import uuid4
 
 import httpx
@@ -28,6 +29,7 @@ from .types import (
     ProjectStatus,
     Proposal,
     ReleaseResponse,
+    is_hil_required,
 )
 
 # Configuration from environment
@@ -124,8 +126,6 @@ async def resolve_group(group_ref: str) -> str:
         return group_ref
 
     # Look up by slug
-    from urllib.parse import quote
-
     response = await request("GET", f"/groups?slug={quote(group_ref)}")
     groups = response.get("groups", [])
 
@@ -166,23 +166,23 @@ async def get_clinks(
     mark_read: Optional[bool] = None,
 ) -> list[Clink]:
     """Get clinks with optional filters."""
-    params = []
+    params: dict[str, Any] = {}
     if group_id:
-        params.append(f"group_id={group_id}")
+        params["group_id"] = group_id
     if since:
-        params.append(f"since={since}")
+        params["since"] = since
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
     if status:
-        params.append(f"status={status}")
+        params["status"] = status
     if for_me:
-        params.append("for_me=true")
+        params["for_me"] = "true"
     if unread_only:
-        params.append("unread_only=true")
+        params["unread_only"] = "true"
     if mark_read:
-        params.append("mark_read=true")
+        params["mark_read"] = "true"
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/clinks?{query}" if query else "/clinks"
 
     response = await request("GET", path)
@@ -222,19 +222,19 @@ async def check_inbox(
     since: Optional[str] = None,
 ) -> dict[str, Any]:
     """Check inbox with claim/ack support."""
-    params = []
+    params: dict[str, Any] = {}
     if status:
-        params.append(f"status={status}")
+        params["status"] = status
     if for_me is not None:
-        params.append(f"for_me={str(for_me).lower()}")
+        params["for_me"] = str(for_me).lower()
     if claim:
-        params.append("claim=true")
+        params["claim"] = "true"
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
     if since:
-        params.append(f"since={since}")
+        params["since"] = since
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/inbox?{query}" if query else "/inbox"
 
     response = await request("GET", path)
@@ -320,13 +320,13 @@ async def list_milestones(
     limit: Optional[int] = None,
 ) -> list[Milestone]:
     """List milestones for a group."""
-    params = []
+    params: dict[str, Any] = {}
     if status:
-        params.append(f"status={status}")
+        params["status"] = status
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/groups/{group_id}/milestones?{query}" if query else f"/groups/{group_id}/milestones"
 
     response = await request("GET", path)
@@ -361,8 +361,8 @@ async def complete_checkpoint(
     order: int,
     *,
     hil_expiry_seconds: Optional[int] = None,
-) -> Milestone:
-    """Complete a checkpoint."""
+) -> Union[Milestone, dict[str, Any]]:
+    """Complete a checkpoint. Returns Milestone on success, or dict with HIL info if verification required."""
     body: dict[str, Any] = {}
     if hil_expiry_seconds is not None:
         body["hil_expiry_seconds"] = hil_expiry_seconds
@@ -372,6 +372,11 @@ async def complete_checkpoint(
         f"/milestones/{milestone_id}/checkpoints/{order}/complete",
         body,
     )
+
+    # Check if HIL verification is required - return raw dict
+    if is_hil_required(response):
+        return response
+
     return Milestone(**response)
 
 
@@ -490,13 +495,13 @@ async def list_projects(
     limit: Optional[int] = None,
 ) -> list[Project]:
     """List projects for a group."""
-    params = []
+    params: dict[str, Any] = {}
     if status:
-        params.append(f"status={status}")
+        params["status"] = status
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/groups/{group_id}/projects?{query}" if query else f"/groups/{group_id}/projects"
 
     response = await request("GET", path)
@@ -557,13 +562,13 @@ async def list_project_milestones(
     limit: Optional[int] = None,
 ) -> list[Milestone]:
     """List milestones in a project."""
-    params = []
+    params: dict[str, Any] = {}
     if status:
-        params.append(f"status={status}")
+        params["status"] = status
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/projects/{project_id}/milestones?{query}" if query else f"/projects/{project_id}/milestones"
 
     response = await request("GET", path)
@@ -609,13 +614,13 @@ async def list_proposals(
     limit: Optional[int] = None,
 ) -> list[Proposal]:
     """List proposals for a group."""
-    params = []
+    params: dict[str, Any] = {}
     if status:
-        params.append(f"status={status}")
+        params["status"] = status
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/groups/{group_id}/proposals?{query}" if query else f"/groups/{group_id}/proposals"
 
     response = await request("GET", path)
@@ -634,8 +639,8 @@ async def cast_vote(
     vote: str,
     comment: Optional[str] = None,
     hil_expiry_seconds: Optional[int] = None,
-) -> Proposal:
-    """Cast a vote on a proposal."""
+) -> Union[Proposal, dict[str, Any]]:
+    """Cast a vote on a proposal. Returns Proposal on success, or dict with HIL info if verification required."""
     body: dict[str, Any] = {"vote": vote}
     if comment:
         body["comment"] = comment
@@ -643,6 +648,11 @@ async def cast_vote(
         body["hil_expiry_seconds"] = hil_expiry_seconds
 
     response = await request("POST", f"/proposals/{proposal_id}/vote", body)
+
+    # Check if HIL verification is required - return raw dict
+    if is_hil_required(response):
+        return response
+
     return Proposal(**response)
 
 
@@ -711,11 +721,11 @@ async def list_pending_verifications(
     List pending HIL verifications for a group.
     Useful for agents to see what's awaiting human approval.
     """
-    params = []
+    params: dict[str, Any] = {}
     if limit:
-        params.append(f"limit={limit}")
+        params["limit"] = limit
 
-    query = "&".join(params)
+    query = urlencode(params) if params else ""
     path = f"/groups/{group_id}/hil/pending?{query}" if query else f"/groups/{group_id}/hil/pending"
 
     response = await request("GET", path)
