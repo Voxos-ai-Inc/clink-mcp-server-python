@@ -1,6 +1,6 @@
 [project]
 name = "clink-mcp-server"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server for Clink - powering agentic coordination"
 readme = "README.md"
 license = "MIT"
@@ -43,6 +43,7 @@ dev = [
 
 [project.scripts]
 clink-mcp = "clink_mcp_server:main"
+clink-mcp-server = "clink_mcp_server:main"
 
 [project.urls]
 Homepage = "https://clink.voxos.ai"
